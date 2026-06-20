@@ -15,6 +15,7 @@ use detection::{DetectionResult, DetectionState};
 use prusalink::{JobStatus, PrinterState, PrusaLink, StatusResponse};
 use schedule::{ScheduleAction, ScheduleConfigStatus, StealthSchedule, Window};
 use server::ImageServer;
+use settings::Settings;
 use teloxide::dispatching::{DefaultKey, HandlerExt, ShutdownToken};
 use teloxide::prelude::*;
 use teloxide::types::{ChatAction, InlineKeyboardButton, InlineKeyboardMarkup};
@@ -70,21 +71,8 @@ struct MonitorState {
     detection: DetectionState,
     printer_state: PrinterState,
     alert_level: AlertLevel,
-    monitoring_enabled: bool,
-    auto_pause: bool,
-    stealth_schedule: StealthSchedule,
+    settings: Settings,
     last_applied_window: Option<Window>,
-}
-
-impl MonitorState {
-    fn save_settings(&self) {
-        settings::Settings {
-            monitoring_enabled: self.monitoring_enabled,
-            auto_pause: self.auto_pause,
-            stealth_schedule: self.stealth_schedule.clone(),
-        }
-        .save();
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -146,7 +134,7 @@ async fn run() {
     let token = CancellationToken::new();
 
     let image_server = ImageServer::start(config.obico_image_port, token.clone()).await;
-    info!("Image server started on {}", image_server.addr());
+    info!("Image server started on {}", image_server.addr);
 
     let http_client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -176,15 +164,13 @@ async fn run() {
         camera: Arc::new(rtsp_capture::RtspCapture::new(&config.rtsp_url)),
         image_server: Arc::new(image_server),
         monitor: Arc::new(Mutex::new({
-            let s = settings::Settings::load();
-            log_schedule_config(&s.stealth_schedule);
+            let settings = Settings::load();
+            log_schedule_config(&settings.stealth_schedule);
             MonitorState {
                 detection: DetectionState::new(config.detection_sensitivity),
                 printer_state: PrinterState::Idle,
                 alert_level: AlertLevel::Safe,
-                monitoring_enabled: s.monitoring_enabled,
-                auto_pause: s.auto_pause,
-                stealth_schedule: s.stealth_schedule,
+                settings,
                 last_applied_window: None,
             }
         })),
@@ -258,7 +244,7 @@ fn spawn_telegram_dispatcher(state: &AppState, cancel: &CancellationToken) -> Sh
 }
 
 fn build_dispatcher(state: &AppState) -> Dispatcher<Bot, teloxide::RequestError, DefaultKey> {
-    let allowed_chat = state.tg.chat_id();
+    let allowed_chat = state.tg.chat_id;
     let handler = dptree::entry()
         .branch(
             Update::filter_message()
@@ -275,7 +261,7 @@ fn build_dispatcher(state: &AppState) -> Dispatcher<Bot, teloxide::RequestError,
                 })
                 .endpoint(handle_callback),
         );
-    Dispatcher::builder(state.tg.bot().clone(), handler)
+    Dispatcher::builder(state.tg.bot.clone(), handler)
         .dependencies(dptree::deps![state.clone()])
         .build()
 }
@@ -285,7 +271,7 @@ async fn monitor_cycle(state: &AppState) -> Result<(), MonitorError> {
 
     let status = poll_printer(state).await?;
 
-    if !state.monitor.lock().await.monitoring_enabled {
+    if !state.monitor.lock().await.settings.monitoring_enabled {
         return Ok(());
     }
 
@@ -339,7 +325,7 @@ async fn tick_stealth_schedule(state: &AppState) {
     let action = {
         let mon = state.monitor.lock().await;
         schedule::schedule_action(
-            &mon.stealth_schedule,
+            &mon.settings.stealth_schedule,
             mon.last_applied_window,
             chrono::Local::now().time(),
         )
@@ -471,7 +457,7 @@ async fn process_detection(
         }
         EscalationAction::Escalate { level, score } => {
             mon.alert_level = level;
-            Some((level, score, mon.auto_pause))
+            Some((level, score, mon.settings.auto_pause))
         }
     };
 
@@ -518,6 +504,14 @@ fn build_alert_caption(score: f64, paused: bool, job: Option<&JobStatus>) -> Str
         .map(|j| format!("{}\n", format_job_info(j)))
         .unwrap_or_default();
     format!("Print failure detected!\n{job_line}Score: {score:.2}\n{action}")
+}
+
+/// Two-button On/Off keyboard whose callbacks are `"{prefix} on"` / `"{prefix} off"`.
+fn on_off_buttons(callback_prefix: &str) -> InlineKeyboardMarkup {
+    InlineKeyboardMarkup::new(vec![vec![
+        InlineKeyboardButton::callback("On", format!("{callback_prefix} on")),
+        InlineKeyboardButton::callback("Off", format!("{callback_prefix} off")),
+    ]])
 }
 
 fn alert_buttons(paused: bool, has_prusa: bool) -> Vec<InlineKeyboardButton> {
@@ -607,7 +601,7 @@ async fn handle_command(
                         enable,
                         "Failure monitoring",
                         "monitor",
-                        |m| &mut m.monitoring_enabled,
+                        |m| &mut m.settings.monitoring_enabled,
                         &bot,
                         chat,
                     )
@@ -619,7 +613,7 @@ async fn handle_command(
                         enable,
                         "Auto-pause",
                         "autopause",
-                        |m| &mut m.auto_pause,
+                        |m| &mut m.settings.auto_pause,
                         &bot,
                         chat,
                     )
@@ -660,13 +654,13 @@ async fn handle_callback(
         "monitor on" | "monitor off" => {
             let enable = data == "monitor on";
             set_toggle(&state, enable, "Failure monitoring", |m| {
-                &mut m.monitoring_enabled
+                &mut m.settings.monitoring_enabled
             })
             .await
         }
         "autopause on" | "autopause off" => {
             let enable = data == "autopause on";
-            set_toggle(&state, enable, "Auto-pause", |m| &mut m.auto_pause).await
+            set_toggle(&state, enable, "Auto-pause", |m| &mut m.settings.auto_pause).await
         }
         "stealthschedule on" | "stealthschedule off" => {
             let enable = data == "stealthschedule on";
@@ -746,12 +740,8 @@ async fn handle_stealth(
         match prusa.stealth().await {
             Ok(resp) => {
                 let status = if resp.enabled { "ON" } else { "OFF" };
-                let buttons = InlineKeyboardMarkup::new(vec![vec![
-                    InlineKeyboardButton::callback("On", "stealth on"),
-                    InlineKeyboardButton::callback("Off", "stealth off"),
-                ]]);
                 bot.send_message(chat, format!("Stealth mode is {status}."))
-                    .reply_markup(buttons)
+                    .reply_markup(on_off_buttons("stealth"))
                     .await?;
             }
             Err(e) => {
@@ -772,10 +762,10 @@ async fn set_toggle(
 ) -> String {
     let mut mon = state.monitor.lock().await;
     *field(&mut mon) = enable;
-    if mon.monitoring_enabled {
+    if mon.settings.monitoring_enabled {
         mon.alert_level = AlertLevel::Safe;
     }
-    mon.save_settings();
+    mon.settings.save();
     let action = if enable { "enabled" } else { "disabled" };
     format!("{label} {action}.")
 }
@@ -795,12 +785,8 @@ async fn handle_toggle(
     } else {
         let enabled = *field(&mut *state.monitor.lock().await);
         let status = if enabled { "ON" } else { "OFF" };
-        let buttons = InlineKeyboardMarkup::new(vec![vec![
-            InlineKeyboardButton::callback("On", format!("{callback_prefix} on")),
-            InlineKeyboardButton::callback("Off", format!("{callback_prefix} off")),
-        ]]);
         bot.send_message(chat, format!("{label} is {status}."))
-            .reply_markup(buttons)
+            .reply_markup(on_off_buttons(callback_prefix))
             .await?;
     }
     Ok(())
@@ -812,10 +798,10 @@ async fn handle_toggle(
 /// until the next boundary).
 async fn set_schedule_toggle(state: &AppState, enable: bool) -> String {
     let mut mon = state.monitor.lock().await;
-    mon.stealth_schedule.enabled = enable;
+    mon.settings.stealth_schedule.enabled = enable;
     mon.last_applied_window = None;
-    let status = schedule::validate_schedule_times(&mon.stealth_schedule);
-    mon.save_settings();
+    let status = schedule::validate_schedule_times(&mon.settings.stealth_schedule);
+    mon.settings.save();
     let action = if enable { "enabled" } else { "disabled" };
     let mut msg = format!("Stealth schedule {action}.");
     if status == ScheduleConfigStatus::InvalidTimes {
@@ -838,21 +824,19 @@ async fn handle_schedule_toggle(
         bot.send_message(chat, msg).await?;
     } else {
         let mon = state.monitor.lock().await;
-        let status = if mon.stealth_schedule.enabled {
+        let status = if mon.settings.stealth_schedule.enabled {
             "ON"
         } else {
             "OFF"
         };
         let msg = format!(
             "Stealth schedule is {status}.\nStealth OFF at {}, ON at {}.",
-            mon.stealth_schedule.off_at, mon.stealth_schedule.on_at
+            mon.settings.stealth_schedule.off_at, mon.settings.stealth_schedule.on_at
         );
         drop(mon);
-        let buttons = InlineKeyboardMarkup::new(vec![vec![
-            InlineKeyboardButton::callback("On", "stealthschedule on"),
-            InlineKeyboardButton::callback("Off", "stealthschedule off"),
-        ]]);
-        bot.send_message(chat, msg).reply_markup(buttons).await?;
+        bot.send_message(chat, msg)
+            .reply_markup(on_off_buttons("stealthschedule"))
+            .await?;
     }
     Ok(())
 }

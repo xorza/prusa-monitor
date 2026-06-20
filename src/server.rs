@@ -14,7 +14,7 @@ use tracing::error;
 #[derive(Debug)]
 pub struct ImageServer {
     image_data: Arc<RwLock<Option<Bytes>>>,
-    addr: SocketAddr,
+    pub(crate) addr: SocketAddr,
 }
 
 impl ImageServer {
@@ -52,10 +52,6 @@ impl ImageServer {
         Self { image_data, addr }
     }
 
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
-    }
-
     /// Updates the image served at /snapshot.jpg
     pub fn set_image(&self, data: Vec<u8>) {
         *self.image_data.write().unwrap() = Some(Bytes::from(data));
@@ -85,7 +81,7 @@ mod tests {
         let test_data = vec![0xFF, 0xD8, 0xFF, 0xE0]; // JPEG magic bytes
         server.set_image(test_data.clone());
 
-        let url = format!("http://{}/snapshot.jpg", server.addr());
+        let url = format!("http://{}/snapshot.jpg", server.addr);
         let resp = reqwest::get(&url).await.unwrap();
         assert_eq!(resp.status(), 200);
 
@@ -97,7 +93,7 @@ mod tests {
     async fn returns_503_before_first_snapshot() {
         let server = ImageServer::bind("127.0.0.1:0", test_cancel()).await;
 
-        let url = format!("http://{}/snapshot.jpg", server.addr());
+        let url = format!("http://{}/snapshot.jpg", server.addr);
         let resp = reqwest::get(&url).await.unwrap();
         assert_eq!(resp.status(), 503);
     }
@@ -105,7 +101,7 @@ mod tests {
     #[tokio::test]
     async fn updates_image() {
         let server = ImageServer::bind("127.0.0.1:0", test_cancel()).await;
-        let url = format!("http://{}/snapshot.jpg", server.addr());
+        let url = format!("http://{}/snapshot.jpg", server.addr);
 
         server.set_image(vec![1, 2, 3]);
         let body = reqwest::get(&url).await.unwrap().bytes().await.unwrap();

@@ -4,8 +4,8 @@ use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, InputFile};
 
 #[derive(Debug)]
 pub struct Telegram {
-    bot: Bot,
-    chat_id: ChatId,
+    pub(crate) bot: Bot,
+    pub(crate) chat_id: ChatId,
 }
 
 impl Telegram {
@@ -14,14 +14,6 @@ impl Telegram {
             bot: Bot::with_client(token, client),
             chat_id,
         }
-    }
-
-    pub fn bot(&self) -> &Bot {
-        &self.bot
-    }
-
-    pub fn chat_id(&self) -> ChatId {
-        self.chat_id
     }
 
     pub async fn send_message(&self, text: &str) -> Result<(), teloxide::RequestError> {

@@ -1,10 +1,6 @@
 use chrono::NaiveTime;
 use serde::{Deserialize, Serialize};
 
-// -----------------------------------------------------------------------------
-// Input data
-// -----------------------------------------------------------------------------
-
 /// Persisted schedule config. Times are `"HH:MM"` strings (interpreted as
 /// local time, driven by the container's `TZ` env var).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -24,10 +20,6 @@ impl Default for StealthSchedule {
     }
 }
 
-// -----------------------------------------------------------------------------
-// Time parsing
-// -----------------------------------------------------------------------------
-
 /// Parse `"H:MM"` or `"HH:MM"`. Minute must be 2 digits (so `"8:5"` is rejected
 /// — would be ambiguous with `"8:50"`). Hour is 0–23, minute is 0–59.
 fn parse_hhmm(s: &str) -> Option<NaiveTime> {
@@ -40,10 +32,6 @@ fn parse_hhmm(s: &str) -> Option<NaiveTime> {
     let m: u32 = m.parse().ok()?;
     NaiveTime::from_hms_opt(h, m, 0)
 }
-
-// -----------------------------------------------------------------------------
-// Window (which half of the schedule `now` falls into)
-// -----------------------------------------------------------------------------
 
 /// The phase of the schedule at a given instant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,10 +71,6 @@ fn current_window(now: NaiveTime, off_at: NaiveTime, on_at: NaiveTime) -> Window
     }
 }
 
-// -----------------------------------------------------------------------------
-// Tick decision
-// -----------------------------------------------------------------------------
-
 /// What the tick should do this cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScheduleAction {
@@ -117,10 +101,6 @@ pub fn schedule_action(
     ScheduleAction::Apply(window)
 }
 
-// -----------------------------------------------------------------------------
-// Config validation (startup / toggle diagnostics)
-// -----------------------------------------------------------------------------
-
 /// Surfaces whether the schedule's configured times are usable. Lets the
 /// startup path and the `/stealthschedule` reply distinguish silent-noop
 /// (disabled) from broken-config (enabled but unparseable).
@@ -142,10 +122,6 @@ pub fn validate_schedule_times(schedule: &StealthSchedule) -> ScheduleConfigStat
         ScheduleConfigStatus::InvalidTimes
     }
 }
-
-// -----------------------------------------------------------------------------
-// Tests
-// -----------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
