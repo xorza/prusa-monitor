@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Rust service monitoring a Prusa Core One 3D printer for print failures. Pipeline: poll PrusaLink status → capture RTSP webcam snapshot → run through Obico ML detection → if failure detected, pause print via PrusaLink and notify via Telegram bot. The same 10-second loop also drives a scheduled stealth-mode on/off (times configured in `settings.toml`) with automatic retry when the printer is offline.
 
-Config (`.env`): PrusaLink URL/API key, Telegram bot token + chat id, Obico endpoint, RTSP URL, optional `TZ` for the stealth schedule. Runtime toggles (monitoring, auto-pause, stealth schedule) persist to `settings.toml` in the data volume. Deployed via Docker Compose.
+Config (`.env`): optional PrusaLink URL/API key (both or neither — pause/resume/stealth control is disabled without them), Telegram bot token + chat id, Obico endpoint, the `host:port` we advertise to Obico so it fetches snapshots from our local image server, RTSP URL, optional `DETECTION_SENSITIVITY` (0.1–5.0, default `1.0`), and optional `TZ` for the stealth schedule. Runtime toggles (monitoring, auto-pause, stealth schedule) persist to `settings.toml` in the data volume. Deployed via Docker Compose.
 
 ## Commands
 
