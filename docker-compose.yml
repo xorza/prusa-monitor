@@ -1,58 +1,54 @@
-networks:
-    printer-monitor-net:
-
+name: prusa-monitor
 services:
     obico-ml-api:
-        image: ghcr.io/gabe565/obico/ml-api
+        image: ghcr.io/gabe565/obico/ml-api:latest
         container_name: printer-monitor-obico-ml-api
         hostname: obico-ml-api
-        environment:
-            DEBUG: "True"
-            FLASK_APP: "server.py"
-            # ML_API_TOKEN:
+        command: ["gunicorn", "--bind=0.0.0.0:3333", "--workers=1", "--access-logfile=-", "wsgi"]
         restart: unless-stopped
-        tty: true
-        networks:
-            - printer-monitor-net
+        environment:
+            TZ: Europe/Chisinau
+            PYTHONUNBUFFERED: "1"
         healthcheck:
-            test:
-                [
-                    "CMD-SHELL",
-                    "wget --no-verbose --tries=1 --spider http://localhost:3333/hc/",
-                ]
+            test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3333/hc/"]
             interval: 30s
-            timeout: 10s
+            timeout: 5s
             retries: 3
             start_period: 30s
-        command:
-            [
-                gunicorn,
-                --bind=0.0.0.0:3333,
-                --workers=1,
-                --access-logfile=-,
-                wsgi,
-            ]
+        security_opt:
+            - no-new-privileges:true
+        deploy:
+            resources:
+                limits:
+                    memory: 1g
+                    pids: 256
 
     printer-monitor:
-        image: ghcr.io/xorza/printer-monitor:main
+        image: ghcr.io/xorza/prusa-monitor:main
         container_name: printer-monitor
         hostname: printer-monitor
-        env_file: .env
-        environment:
-            OBICO_URL: http://obico-ml-api:3333
-            OBICO_IMAGE_HOST: printer-monitor:8099
-            RUST_LOG: info
+        restart: unless-stopped
         volumes:
             - ./volume/data:/data
-        restart: unless-stopped
-        networks:
-            - printer-monitor-net
+        env_file: .env
+        environment:
+            TZ: Europe/Chisinau
+            OBICO_URL: "http://obico-ml-api:3333"
+            OBICO_IMAGE_HOST: "printer-monitor:8099"
+            RUST_LOG: info
         depends_on:
             obico-ml-api:
                 condition: service_healthy
         healthcheck:
-            test: ["CMD-SHELL", "curl -f http://localhost:8099/health"]
+            test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://localhost:8099/health"]
             interval: 30s
             timeout: 5s
             retries: 3
             start_period: 10s
+        security_opt:
+            - no-new-privileges:true
+        deploy:
+            resources:
+                limits:
+                    memory: 256m
+                    pids: 256

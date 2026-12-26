@@ -42,8 +42,8 @@ All toggle commands accept `on|off|1|0|true|false`. With no argument they show t
 ### 1. Clone and configure
 
 ```bash
-git clone https://github.com/xorza/printer-monitor.git
-cd printer-monitor
+git clone https://github.com/xorza/prusa-monitor.git
+cd prusa-monitor
 cp .env.example .env
 ```
 
@@ -71,7 +71,7 @@ docker compose up -d
 
 This starts two services:
 - **obico-ml-api** — Obico's ML detection model
-- **printer-monitor** — the monitoring service (pre-built image from `ghcr.io/xorza/printer-monitor:main`)
+- **printer-monitor** — the monitoring service (pre-built image from `ghcr.io/xorza/prusa-monitor:main`)
 
 ### Persisted settings
 
